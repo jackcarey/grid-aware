@@ -1,7 +1,7 @@
 # @web-components/grid-aware
 
 Sets a `data-grid-aware` attribute (`low` | `moderate` | `high` | `very-high` | `unknown`) on
-`<html>`, reflecting the current grid carbon intensity from a [grid-aware worker](../../worker)
+`<html>`, reflecting the current grid carbon intensity from a [grid-aware worker](../../apps/cloudflare-worker)
 deployment. `unknown` means the fetch failed or every upstream provider the worker tried (including its
 CO2.js annual-average fallback) failed.
 
@@ -99,11 +99,20 @@ zones or if the forecast is unavailable. `from` can be the current half-hour, wh
 the best time". The `SuggestedWindow` type is exported. The same data is on `surplus.derived.suggested.window`
 if you request `surplus` through `getCurrentIntensity`/`getForecast`.
 
+For just the start time, as an ISO 8601 timestamp, use `getSuggestedISOTimestamp`. It calls `/v2/suggest`:
+
+```ts
+const start = await client.getSuggestedISOTimestamp({ regionid: 13, durationMinutes: 90 });
+// "2026-10-25T18:30:00.000Z"
+```
+
+Pass `withinMinutes` to limit how far ahead it looks (default: the next 48 hours). It works in every zone. It is never earlier than now, and is the current time if the forecast is unavailable.
+
 ## Regenerating the API client
 
 ```
 npm run generate:client
 ```
 
-Runs `openapi-typescript` against `../../worker/openapi.json` and writes `src/client.gen.ts`.
+Runs `openapi-typescript` against `../../packages/core/openapi.json` and writes `src/client.gen.ts`.
 Use this to regenerate whenever the worker's changes.

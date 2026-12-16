@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>grid-aware</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%E2%9A%A1%3C%2Ftext%3E%3C%2Fsvg%3E">
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; color: #111; background: #fff; }
+  code, pre { background: #f2f2f2; padding: 0.15rem 0.35rem; border-radius: 4px; font-size: 0.9em; }
+  pre { padding: 1rem; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 0.5rem 0 1.5rem; }
+  th, td { text-align: left; border-bottom: 1px solid #ddd; padding: 0.4rem 0.6rem; font-size: 0.9em; vertical-align: top; }
+  td pre { margin: 0.5rem 0 0; white-space: pre-wrap; }
+  section { margin-bottom: 2.5rem; }
+  footer { margin-top: 3rem; font-size: 0.85em; color: #555; border-top: 1px solid #ddd; padding-top: 1rem; }
+  a { color: #0a5; }
+  #live-intensity { display: inline-block; padding: 0.3rem 0.8rem; border-radius: 999px; background: #eee; }
+  html[data-grid-aware="low"] #live-intensity { background: #d4f7d4; }
+  html[data-grid-aware="moderate"] #live-intensity { background: #fff3c4; }
+  html[data-grid-aware="high"] #live-intensity { background: #ffd8b0; }
+  html[data-grid-aware="very-high"] #live-intensity { background: #ffb3b3; }
+</style>
+</head>
+<body>
+  <a href="https://jackcarey.co.uk" title="back to jackcarey.co.uk">&lt; main site</a>
+  <main>
+<h1>grid-aware</h1>
+<p>
+  A small API that combines <a href="https://electricitymaps.com">Electricity Maps</a>
+  (global) with the UK
+  <a href="https://carbonintensity.org.uk">NESO Carbon Intensity API</a> (DNO region) behind one normalized endpoint,
+  falling back to Electricity Maps' annual averages via <a href="https://www.thegreenwebfoundation.org/co2-js/">CO2.js</a> when live data is unavailable.
+</p>
+<p>
+  Add <code>surplus=true</code> to GB requests for NESO's surplus forecast from
+  <a href="https://bmrs.elexon.co.uk/surplus-forecast-and-margin">Elexon BMRS</a> and a suggested time to run compute.
+</p>
+<p>
+  Read about the scope and caveats on the <a href="https://jackcarey.co.uk/projects/grid-aware/">project page</a> and <a href="https://jackcarey.co.uk/contact/?subject=grid-aware">get in touch</a> with questions or feedback.
+</p>
+
+<p id="live-intensity">Current grid intensity: <strong id="live-intensity-value">loading&hellip;</strong></p>
+<div id="live-mix" hidden>
+  <p>Generation mix:</p>
+  <ol id="live-mix-list"><li>unknown</li></ol>
+</div>
+<details>
+  <summary>Full API response</summary>
+  <pre id="live-response">loading&hellip;</pre>
+</details>
+<ul id="live-attribution"></ul>
+<script type="module">
+  import { initGridAware } from "/grid-aware/index.js";
+  const valueEl = document.getElementById("live-intensity-value");
+  const mixEl = document.getElementById("live-mix");
+  const mixListEl = document.getElementById("live-mix-list");
+  const responseEl = document.getElementById("live-response");
+  const attributionEl = document.getElementById("live-attribution");
+  const liveQueryEl = document.getElementById("live-query");
+  initGridAware({
+    apiBaseUrl: location.origin,
+    // No zone given - the worker defaults to the visitor's Cloudflare-detected location (though any location signals from the server host could be passed in)
+    // (UK postcode where available, else just their country).
+    mapBand: (data) => {
+      const where = data.location.region.name ?? data.location.zone ?? "your area";
+      valueEl.textContent = where + ": " + data.carbonIntensity.value + " gCO2eq/kWh (" + data.carbonIntensity.band + ")";
+      // generationMix is only ever present for NESO regional responses.
+      const mix = [...(data.generationMix ?? [])].sort((a, b) => b.percentage - a.percentage);
+      mixEl.hidden = mix.length === 0;
+      mixListEl.replaceChildren(
+        ...mix.map((entry) => {
+          const li = document.createElement("li");
+          li.textContent = entry.fuel + " " + entry.percentage + "%";
+          return li;
+        }),
+      );
+      responseEl.textContent = JSON.stringify(data, null, 2);
+      // The widget doesn't request surplus, so fetch it here to show the full shape (GB only).
+      const region = data.location.region.id;
+      if (data.source === "neso" && region !== undefined) {
+        fetch("/v2/intensity?surplus=true&regionid=" + region)
+          .then((res) => (res.ok ? res.json() : undefined))
+          .then((full) => {
+            if (full) responseEl.textContent = JSON.stringify(full, null, 2);
+          })
+          .catch(() => {});
+      }
+      // Each source's licence asks for its credit wherever the data is shown.
+      attributionEl.replaceChildren(
+        ...(data.attribution ?? []).map((entry) => {
+          const li = document.createElement("li");
+          const small = document.createElement("small");
+          const link = document.createElement("a");
+          link.href = entry.licence;
+          link.textContent = "licence";
+          small.append(entry.text + " (", link, ")");
+          li.append(small);
+          return li;
+        }),
+      );
+      if (liveQueryEl) {
+        liveQueryEl.textContent = "zone=" + data.location.zone;
+      }
+      return data.carbonIntensity.band;
+    },
+  });
+
+  // Static HTML can't know this deployment's own URL ahead of time.
+  for (const el of document.querySelectorAll(".this-worker-url")) {
+    el.textContent = location.origin;
+  }
+</script>
+
+<h2>Try it</h2>
+<pre>curl '<span class="this-worker-url">https://your-deployed-url.com</span>/v2/intensity?<span id="live-query">zone=FR</span>' \
+  -H 'Origin: https://your-allowed-site.example'</pre>
+<p>
+  Data endpoints (<code>/v2/*</code>) require the calling origin to be on this deployment's
+  allowlist, to protect its own Electricity Maps quota - <a href="https://jackcarey.co.uk/contact/?subject=grid-aware">get in touch</a> to have yours added or <a href="https://github.com/jackcarey/grid-aware">deploy the code yourself</a>.
+</p>
+
+<h2>Use it on a page</h2>
+<p>
+  The <a href="https://jsr.io/@web-components/grid-aware">@web-components/grid-aware</a> package
+  sets a <code>data-grid-aware</code> attribute on <code>&lt;html&gt;</code> reflecting the
+  current intensity band, which your CSS and scripts can respond to:
+</p>
+<pre>&lt;script type="module"
+        src="https://esm.sh/jsr/@web-components/grid-aware/browser"
+        data-api-base-url="<span class="this-worker-url">https://your-deployed-url.com</span>"&gt;&lt;/script&gt;
+
+&lt;style&gt;
+  html[data-grid-aware="high"] video { display: none; }
+&lt;/style&gt;</pre>
+<p>
+  This is a JS module, so it's deferred by the browser and the band gets applied
+  after the page has already started rendering; it can flash default styling. To avoid that, a plain (non-module) blocking build is available to place early
+  in <code>&lt;head&gt;</code>. It fetches synchronously and sets <code>data-grid-aware</code>
+  before the rest of the page paints, at the cost of stalling the page load on the first request (a cached response is used on subsequent loads):
+</p>
+<pre>&lt;script src="<span class="this-worker-url">https://your-deployed-url.com</span>/grid-aware/blocking.js"
+        data-api-base-url="<span class="this-worker-url">https://your-deployed-url.com</span>"&gt;&lt;/script&gt;</pre>
+
+<h2>Schedule work for a cleaner time</h2>
+<p>
+  <code>/v2/suggest</code> returns when to start a job of a given length, as an ISO timestamp.
+  The <a href="https://github.com/jackcarey/grid-aware/tree/main/integrations">integrations</a> in
+  the repository use it to schedule work first and hold it until then, so nothing is skipped:
+</p>
+<ul>
+  <li><a href="https://github.com/jackcarey/grid-aware/tree/main/integrations/jenkins">Jenkins plugin</a></li>
+  <li><a href="https://github.com/jackcarey/grid-aware/tree/main/integrations/gate">Gate script</a> for cron and CI schedules</li>
+  <li><a href="https://github.com/jackcarey/grid-aware/tree/main/integrations/docker-plugin">Docker plugin</a>
+    and a <a href="https://github.com/jackcarey/grid-aware/tree/main/integrations/harness">Harness template</a></li>
+  <li><a href="https://github.com/jackcarey/grid-aware/tree/main/examples">Examples</a> for Proxmox, GitHub Actions, GitLab CI, Forgejo and Kubernetes</li>
+</ul>
+
+<h2 id="api-reference">API reference <small>v2.1.0</small></h2>
+<p>Combined global (Electricity Maps) and UK-regional (NESO) grid carbon intensity API.</p>
+<p>Raw spec: <a href="/openapi.json">/openapi.json</a></p>
+
+<section>
+  <h3><code>GET /v2/intensity</code></h3>
+  <p>Get combined grid carbon intensity</p>
+  <p>Routes to NESO for GB and to Electricity Maps for everything else. Defaults to Cloudflare-detected location (postcode or city).</p>
+  <h4>Parameters</h4>
+  <table>
+<thead><tr><th>Name</th><th>In</th><th>Required</th><th>Type</th><th>Default</th></tr></thead>
+<tbody><tr><td><code>zone</code></td><td>query</td><td>no</td><td><code>string</code></td><td></td></tr>
+<tr><td><code>postcode</code></td><td>query</td><td>no</td><td><code>string</code></td><td></td></tr>
+<tr><td><code>regionid</code></td><td>query</td><td>no</td><td><code>integer</code></td><td></td></tr>
+<tr><td><code>horizon</code></td><td>query</td><td>no</td><td><code>latest | 24h | 48h</code></td><td>latest</td></tr>
+<tr><td><code>source</code></td><td>query</td><td>no</td><td><code>auto | electricitymaps | neso</code></td><td>auto</td></tr>
+<tr><td><code>surplus</code></td><td>query</td><td>no</td><td><code>string</code></td><td>false</td></tr></tbody>
+</table>
+  <h4>Responses</h4>
+  <h4><code>200</code> - Normalized grid carbon intensity for the requested location</h4>
+<pre>{
+  source: "electricitymaps" | "neso" | "co2js"
+  location: {
+    zone: string
+    region: {
+      id?: number
+      name?: string
+      nation?: "England" | "Scotland" | "Wales"
+      unknown: boolean
+    }
+  }
+  datetime: string
+  validTo?: string
+  carbonIntensity: {
+    value: number
+    unit: "gCO2eq/kWh"
+    type: "actual" | "forecast" | "estimated" | "unknown"
+    band: "low" | "moderate" | "high" | "very-high" | "unknown"
+  }
+  generationMix?: {
+    fuel: string
+    percentage: number
+  }[]
+  forecast?: {
+    datetime: string
+    validTo?: string
+    value: number
+    type: "actual" | "forecast" | "estimated" | "unknown"
+    band: "low" | "moderate" | "high" | "very-high" | "unknown"
+    generationMix?: {
+      fuel: string
+      percentage: number
+    }[]
+  }[]
+  surplus?: {
+    bmrs?: {
+      unit: "MW"
+      publishTime: string
+      forecast: {
+        date: string
+        surplus: number
+      }[]
+    }
+    derived?: {
+      forecast?: {
+        date: string
+        percentageOfDemand?: number
+        windPercentageOfCapacity?: number
+        dayRank: integer
+      }[]
+      regional?: {
+        renewablePercentage: number
+      }
+      suggested?: {
+        window?: {
+          from: string
+          to: string
+          averageIntensity: number
+          unit: "gCO2eq/kWh"
+        }
+        day?: {
+          date: string
+          surplus: number
+          percentageOfDemand?: number
+          windPercentageOfCapacity?: number
+        }
+      }
+    }
+  }
+  attribution: {
+    source: "neso" | "neso-data-portal" | "electricitymaps" | "co2js" | "bmrs"
+    text: string
+    licence: string
+    url: string
+  }[]
+  fallback?: {
+    reason: string
+  }
+}</pre>
+<table>
+<thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+<tbody><tr><td><code>source</code></td><td><pre>"electricitymaps" | "neso" | "co2js"</pre></td><td>Which upstream answered this request</td></tr>
+<tr><td><code>location</code></td><td><pre>{
+  zone: string
+  region: {
+    id?: number
+    name?: string
+    nation?: "England" | "Scotland" | "Wales"
+    unknown: boolean
+  }
+}</pre></td><td>Echoes back where this response is about, so you never have to re-parse the request.</td></tr>
+<tr><td><code>location.zone</code></td><td><pre>string</pre></td><td>Electricity Maps zone code (always "GB" for NESO responses).</td></tr>
+<tr><td><code>location.region</code></td><td><pre>{
+  id?: number
+  name?: string
+  nation?: "England" | "Scotland" | "Wales"
+  unknown: boolean
+}</pre></td><td>GB DNO region detail, when known. id/name are only ever present for NESO regional responses; nation may be present on its own when only a coarser signal (e.g. Cloudflare's detected nation) was available.</td></tr>
+<tr><td><code>location.region.unknown</code></td><td><pre>boolean</pre></td><td>True when none of id/name/nation could be determined for this request.</td></tr>
+<tr><td><code>datetime</code></td><td><pre>string</pre></td><td>Start of the reporting period, ISO 8601 UTC.</td></tr>
+<tr><td><code>validTo</code></td><td><pre>string</pre></td><td>End of the reporting period, when known.</td></tr>
+<tr><td><code>carbonIntensity</code></td><td><pre>{
+  value: number
+  unit: "gCO2eq/kWh"
+  type: "actual" | "forecast" | "estimated" | "unknown"
+  band: "low" | "moderate" | "high" | "very-high" | "unknown"
+}</pre></td><td>The carbon intensity figure itself.</td></tr>
+<tr><td><code>carbonIntensity.value</code></td><td><pre>number</pre></td><td>The carbon intensity figure, in `unit`. `null` when `band` is "unknown".</td></tr>
+<tr><td><code>carbonIntensity.type</code></td><td><pre>"actual" | "forecast" | "estimated" | "unknown"</pre></td><td>"actual" = measured (NESO national, when available), "forecast" = NESO's forward estimate (national fallback and all regional data), "estimated" = Electricity Maps' modeled figure (or its annual average, for CO2.js fallbacks), "unknown" = an upstream provider failed or returned unusable data.</td></tr>
+<tr><td><code>carbonIntensity.band</code></td><td><pre>"low" | "moderate" | "high" | "very-high" | "unknown"</pre></td><td>Coarse category for the value. GB responses use NESO's own index (recalculated by NESO each year against GB's own grid); other zones use generic, approximate global thresholds since no equivalent official index exists worldwide. "unknown" means an upstream provider failed or returned unusable data, see `fallback.reason`.</td></tr>
+<tr><td><code>generationMix</code></td><td><pre>{
+  fuel: string
+  percentage: number
+}[]</pre></td><td>Fuel mix behind this figure. Only returned for NESO regional responses.</td></tr>
+<tr><td><code>forecast</code></td><td><pre>{
+  datetime: string
+  validTo?: string
+  value: number
+  type: "actual" | "forecast" | "estimated" | "unknown"
+  band: "low" | "moderate" | "high" | "very-high" | "unknown"
+  generationMix?: {
+    fuel: string
+    percentage: number
+  }[]
+}[]</pre></td><td>Near-future periods covering the requested horizon window (NESO: 30-minute periods; Electricity Maps: hourly), including the period already summarized above. Present only when `horizon` is "24h" or "48h", and never for CO2.js fallbacks.</td></tr>
+<tr><td><code>forecast.datetime</code></td><td><pre>string</pre></td><td>Start of this period, ISO 8601 UTC.</td></tr>
+<tr><td><code>forecast.validTo</code></td><td><pre>string</pre></td><td>End of this period, when known.</td></tr>
+<tr><td><code>forecast.value</code></td><td><pre>number</pre></td><td>The carbon intensity figure, in `unit`. `null` when `band` is "unknown".</td></tr>
+<tr><td><code>forecast.band</code></td><td><pre>"low" | "moderate" | "high" | "very-high" | "unknown"</pre></td><td>Coarse category for the value. GB responses use NESO's own index (recalculated by NESO each year against GB's own grid); other zones use generic, approximate global thresholds since no equivalent official index exists worldwide. "unknown" means an upstream provider failed or returned unusable data, see `fallback.reason`.</td></tr>
+<tr><td><code>forecast.generationMix</code></td><td><pre>{
+  fuel: string
+  percentage: number
+}[]</pre></td><td>Fuel mix for this period. Only present for NESO regional forecasts.</td></tr>
+<tr><td><code>surplus</code></td><td><pre>{
+  bmrs?: {
+    unit: "MW"
+    publishTime: string
+    forecast: {
+      date: string
+      surplus: number
+    }[]
+  }
+  derived?: {
+    forecast?: {
+      date: string
+      percentageOfDemand?: number
+      windPercentageOfCapacity?: number
+      dayRank: integer
+    }[]
+    regional?: {
+      renewablePercentage: number
+    }
+    suggested?: {
+      window?: {
+        from: string
+        to: string
+        averageIntensity: number
+        unit: "gCO2eq/kWh"
+      }
+      day?: {
+        date: string
+        surplus: number
+        percentageOfDemand?: number
+        windPercentageOfCapacity?: number
+      }
+    }
+  }
+}</pre></td><td>Present on NESO responses when `surplus=true`.</td></tr>
+<tr><td><code>surplus.bmrs</code></td><td><pre>{
+  unit: "MW"
+  publishTime: string
+  forecast: {
+    date: string
+    surplus: number
+  }[]
+}</pre></td><td>NESO's National Surplus Forecast from Elexon BMRS (OCNMFD). GB-wide. Omitted if BMRS is unavailable.</td></tr>
+<tr><td><code>surplus.bmrs.publishTime</code></td><td><pre>string</pre></td><td>ISO 8601 UTC.</td></tr>
+<tr><td><code>surplus.bmrs.forecast</code></td><td><pre>{
+  date: string
+  surplus: number
+}[]</pre></td><td>2-14 days ahead.</td></tr>
+<tr><td><code>surplus.bmrs.forecast.date</code></td><td><pre>string</pre></td><td>UK local date.</td></tr>
+<tr><td><code>surplus.bmrs.forecast.surplus</code></td><td><pre>number</pre></td><td>MW at the day's peak half hour.</td></tr>
+<tr><td><code>surplus.derived</code></td><td><pre>{
+  forecast?: {
+    date: string
+    percentageOfDemand?: number
+    windPercentageOfCapacity?: number
+    dayRank: integer
+  }[]
+  regional?: {
+    renewablePercentage: number
+  }
+  suggested?: {
+    window?: {
+      from: string
+      to: string
+      averageIntensity: number
+      unit: "gCO2eq/kWh"
+    }
+    day?: {
+      date: string
+      surplus: number
+      percentageOfDemand?: number
+      windPercentageOfCapacity?: number
+    }
+  }
+}</pre></td><td>Calculated by grid-aware, not published by NESO or Elexon.</td></tr>
+<tr><td><code>surplus.derived.forecast</code></td><td><pre>{
+  date: string
+  percentageOfDemand?: number
+  windPercentageOfCapacity?: number
+  dayRank: integer
+}[]</pre></td><td>One entry per `bmrs.forecast` day.</td></tr>
+<tr><td><code>surplus.derived.forecast.percentageOfDemand</code></td><td><pre>number</pre></td><td>Surplus as a % of forecast national demand (BMRS NDFD). Absent when there's no demand forecast for the day.</td></tr>
+<tr><td><code>surplus.derived.forecast.windPercentageOfCapacity</code></td><td><pre>number</pre></td><td>Average forecast wind output as a % of wind capacity (NESO 14-day wind forecast). Transmission-connected wind only. Absent for part-days.</td></tr>
+<tr><td><code>surplus.derived.forecast.dayRank</code></td><td><pre>integer</pre></td><td>Rank for running deferrable compute, 1 being best. Days with spare capacity (`surplus` above 0) come first, so extra load doesn't land on a grid short of capacity. Then wind share, as a stand-in for lower carbon this far ahead; days within 5 percentage points of each other (e.g. 60% and 65%) count as equal, as the forecast isn't that precise. Then higher `percentageOfDemand`, since the same spare MW is more headroom on a quieter day (raw MW if there's no demand forecast). Then the earlier date, so no two days share a rank.</td></tr>
+<tr><td><code>surplus.derived.regional</code></td><td><pre>{
+  renewablePercentage: number
+}</pre></td><td>A proxy, not a measured surplus. Regional responses only.</td></tr>
+<tr><td><code>surplus.derived.regional.renewablePercentage</code></td><td><pre>number</pre></td><td>Wind + solar + hydro share of the region's current mix, as a %.</td></tr>
+<tr><td><code>surplus.derived.suggested</code></td><td><pre>{
+  window?: {
+    from: string
+    to: string
+    averageIntensity: number
+    unit: "gCO2eq/kWh"
+  }
+  day?: {
+    date: string
+    surplus: number
+    percentageOfDemand?: number
+    windPercentageOfCapacity?: number
+  }
+}</pre></td><td>When to run deferrable compute.</td></tr>
+<tr><td><code>surplus.derived.suggested.window</code></td><td><pre>{
+  from: string
+  to: string
+  averageIntensity: number
+  unit: "gCO2eq/kWh"
+}</pre></td><td>Lowest average intensity window in the next 48 hours that fits the job length from `surplus`. Earliest wins a tie.</td></tr>
+<tr><td><code>surplus.derived.suggested.window.from</code></td><td><pre>string</pre></td><td>ISO 8601 UTC. May be the start of the current period.</td></tr>
+<tr><td><code>surplus.derived.suggested.window.to</code></td><td><pre>string</pre></td><td>ISO 8601 UTC.</td></tr>
+<tr><td><code>surplus.derived.suggested.day</code></td><td><pre>{
+  date: string
+  surplus: number
+  percentageOfDemand?: number
+  windPercentageOfCapacity?: number
+}</pre></td><td>The day with `dayRank` 1.</td></tr>
+<tr><td><code>surplus.derived.suggested.day.surplus</code></td><td><pre>number</pre></td><td>MW.</td></tr>
+<tr><td><code>attribution</code></td><td><pre>{
+  source: "neso" | "neso-data-portal" | "electricitymaps" | "co2js" | "bmrs"
+  text: string
+  licence: string
+  url: string
+}[]</pre></td><td>Credits for each source used in this response. Keep them with the data if you display or redistribute it.</td></tr>
+<tr><td><code>attribution.text</code></td><td><pre>string</pre></td><td>Credit required by the source's licence or terms.</td></tr>
+<tr><td><code>attribution.licence</code></td><td><pre>string</pre></td><td>Licence or terms link.</td></tr>
+<tr><td><code>attribution.url</code></td><td><pre>string</pre></td><td>Data source link.</td></tr>
+<tr><td><code>fallback</code></td><td><pre>{
+  reason: string
+}</pre></td><td>Present when a GB request was redirected from NESO to Electricity Maps because the caller wasn't UK-origin, or when the intended upstream provider failed. Failures fall back from NESO to Electricity Maps' GB zone, then to Electricity Maps' latest annual average via CO2.js (`source: "co2js"`), and only report `band`/`type` as "unknown" if the zone isn't in that dataset either.</td></tr></tbody>
+</table>
+<h4><code>400</code> - Missing or invalid query parameters</h4>
+<pre>{
+  error: {
+    message: string
+    provider?: "electricitymaps" | "neso" | "bmrs"
+  }
+}</pre>
+
+<h4><code>403</code> - NESO-only data requested from a non-UK origin</h4>
+<pre>{
+  error: {
+    message: string
+    provider?: "electricitymaps" | "neso" | "bmrs"
+  }
+}</pre>
+
+</section>
+
+<section>
+  <h3><code>GET /v2/suggest</code></h3>
+  <p>Suggest when to start a job</p>
+  <p>The start of the lowest-intensity window in the next 48 hours that is long enough for the job, optionally limited to starting within a number of minutes. Works for every zone. When no window can be worked out it returns the current time with a `fallback` reason.</p>
+  <h4>Parameters</h4>
+  <table>
+<thead><tr><th>Name</th><th>In</th><th>Required</th><th>Type</th><th>Default</th></tr></thead>
+<tbody><tr><td><code>zone</code></td><td>query</td><td>no</td><td><code>string</code></td><td></td></tr>
+<tr><td><code>postcode</code></td><td>query</td><td>no</td><td><code>string</code></td><td></td></tr>
+<tr><td><code>regionid</code></td><td>query</td><td>no</td><td><code>integer</code></td><td></td></tr>
+<tr><td><code>duration</code></td><td>query</td><td>no</td><td><code>integer</code></td><td>30</td></tr>
+<tr><td><code>within</code></td><td>query</td><td>no</td><td><code>integer</code></td><td></td></tr>
+<tr><td><code>band</code></td><td>query</td><td>no</td><td><code>low | moderate | high</code></td><td></td></tr></tbody>
+</table>
+  <h4>Responses</h4>
+  <h4><code>200</code> - The best time to start a job of the given length in the next 48 hours</h4>
+<pre>{
+  start: string
+  end?: string
+  averageIntensity?: number
+  unit: "gCO2eq/kWh"
+  durationMinutes: number
+  withinBand?: boolean
+  attribution: {
+    source: "neso" | "neso-data-portal" | "electricitymaps" | "co2js" | "bmrs"
+    text: string
+    licence: string
+    url: string
+  }[]
+  fallback?: {
+    reason: string
+  }
+}</pre>
+<table>
+<thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+<tbody><tr><td><code>start</code></td><td><pre>string</pre></td><td>When to start the job, ISO 8601 UTC. The current time when no better time is known.</td></tr>
+<tr><td><code>end</code></td><td><pre>string</pre></td><td>End of the suggested window. Absent when `start` is the current time and there is no window.</td></tr>
+<tr><td><code>averageIntensity</code></td><td><pre>number</pre></td><td>Average carbon intensity over the window, in `unit`.</td></tr>
+<tr><td><code>durationMinutes</code></td><td><pre>number</pre></td><td>The job length the window was sized for.</td></tr>
+<tr><td><code>withinBand</code></td><td><pre>boolean</pre></td><td>Only present when `band` was asked for. True if every period in the window is at or below that band; false if none was, and the window is the cleanest one instead.</td></tr>
+<tr><td><code>attribution</code></td><td><pre>{
+  source: "neso" | "neso-data-portal" | "electricitymaps" | "co2js" | "bmrs"
+  text: string
+  licence: string
+  url: string
+}[]</pre></td><td>Credits for each source used in this response. Keep them with the data if you display or redistribute it.</td></tr>
+<tr><td><code>attribution.text</code></td><td><pre>string</pre></td><td>Credit required by the source's licence or terms.</td></tr>
+<tr><td><code>attribution.licence</code></td><td><pre>string</pre></td><td>Licence or terms link.</td></tr>
+<tr><td><code>attribution.url</code></td><td><pre>string</pre></td><td>Data source link.</td></tr>
+<tr><td><code>fallback</code></td><td><pre>{
+  reason: string
+}</pre></td><td>Present when `start` is the current time because no window could be worked out, such as when the forecast was unavailable.</td></tr></tbody>
+</table>
+<h4><code>400</code> - Missing or invalid query parameters</h4>
+<pre>{
+  error: {
+    message: string
+    provider?: "electricitymaps" | "neso" | "bmrs"
+  }
+}</pre>
+
+<h4><code>403</code> - NESO-only data requested from a non-UK origin</h4>
+<pre>{
+  error: {
+    message: string
+    provider?: "electricitymaps" | "neso" | "bmrs"
+  }
+}</pre>
+
+</section>
+
+<section>
+  <h3><code>GET /v2/zones</code></h3>
+  <p>List Electricity Maps zones</p>
+  
+  <h4>Parameters</h4>
+  <p><em>No parameters.</em></p>
+  <h4>Responses</h4>
+  <h4><code>200</code> - Electricity Maps' supported zone list, proxied so clients never need their own token. Falls back to the zones in CO2.js's annual dataset when there's no token or Electricity Maps is unreachable.</h4>
+<pre>{
+  zones: { [key: string]: {
+    zoneName?: string
+    countryName?: string
+  } }
+  attribution: {
+    source: "neso" | "neso-data-portal" | "electricitymaps" | "co2js" | "bmrs"
+    text: string
+    licence: string
+    url: string
+  }[]
+}</pre>
+<table>
+<thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+<tbody><tr><td><code>attribution</code></td><td><pre>{
+  source: "neso" | "neso-data-portal" | "electricitymaps" | "co2js" | "bmrs"
+  text: string
+  licence: string
+  url: string
+}[]</pre></td><td>Credits for each source used in this response. Keep them with the data if you display or redistribute it.</td></tr>
+<tr><td><code>attribution.text</code></td><td><pre>string</pre></td><td>Credit required by the source's licence or terms.</td></tr>
+<tr><td><code>attribution.licence</code></td><td><pre>string</pre></td><td>Licence or terms link.</td></tr>
+<tr><td><code>attribution.url</code></td><td><pre>string</pre></td><td>Data source link.</td></tr></tbody>
+</table>
+</section>
+  </main>
+<footer>
+  GB data from NESO's Carbon Intensity API, licensed
+  <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+  Global data from <a href="https://electricitymaps.com">Electricity Maps</a>.
+</footer>
+</body>
+</html>

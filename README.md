@@ -7,19 +7,52 @@ Combines [Electricity Maps](https://electricitymaps.com) (global grid carbon int
 
 _version numbers are synced across packages_
 
-- [`worker/`](worker) - the Cloudflare Worker API (Hono + `@hono/zod-openapi`), host-agnostic core
-  with a thin Cloudflare-specific adapter in `src/platform/cloudflare.ts`.
+- [`packages/core/`](packages/core) - the host-agnostic API (Hono + `@hono/zod-openapi`): routes, providers,
+  normalisation and the OpenAPI spec. It takes its platform pieces (cache, geolocation, rate limits) as
+  dependencies, so it isn't tied to Cloudflare.
+- [`apps/cloudflare-worker/`](apps/cloudflare-worker) - the Cloudflare Worker that runs the core: the adapter in `src/index.ts`,
+  `wrangler.toml`, and the static landing page and widget bundle.
 - [`packages/grid-aware/`](packages/grid-aware) - `@web-components/grid-aware` on JSR, a small
   client + `<script>`-tag widget consuming the worker's API.
 - [`packages/cli/`](packages/cli) - a `grid-aware` command that wraps the Green Web Foundation's
   [`grid-intensity`](https://developers.thegreenwebfoundation.org/grid-intensity-cli/commands/) CLI and adds GB DNO regions.
+- [`integrations/jenkins/`](integrations/jenkins) - a Jenkins plugin (Java, Maven) that holds queued builds
+  while the grid is carbon-intensive.
+- [`integrations/docker-plugin/`](integrations/docker-plugin) - a Drone-style CI plugin image that reports the best
+  time to start, and includes the gate.
+- [`integrations/harness/`](integrations/harness) - a Harness step template that uses the Docker plugin.
+- [`integrations/gate/`](integrations/gate) - a shell script that runs deferrable work at the cleanest time
+  before its deadline, using `/v2/suggest`. It never sleeps, so it suits cron and CI ticks.
+- [`examples/`](examples) - copy-and-adapt configs that use the gate, for Proxmox, GitHub Actions, GitLab CI,
+  Forgejo and Kubernetes; configs only, no code.
+
+## How the integrations work
+
+Every integration schedules first, then gates. It asks [`/v2/suggest`](#v2suggest) when the best time to start is, holds the work until then, and always runs it by a deadline, the max wait. A dirty grid delays work; it never drops it. If the API can't be reached, the work runs.
+
+Where an integration can't hold work or remember that it ran, such as the [Docker plugin](integrations/docker-plugin) and [Harness](integrations/harness), it reports the schedule and leaves the decision to the pipeline.
+
+## Examples
+
+Configs for running deferrable work (nightly builds, scrubs, reindexing) at the cleanest time before a deadline. See the
+[examples index](examples) for how they work and their limits.
+
+| Platform | |
+|---|---|
+| Proxmox, Linux hosts | [`examples/proxmox`](examples/proxmox) |
+| GitHub Actions | [`examples/github-actions`](examples/github-actions) |
+| GitLab CI | [`examples/gitlab-ci`](examples/gitlab-ci) |
+| Forgejo, Codeberg | [`examples/forgejo-runner`](examples/forgejo-runner) |
+| Kubernetes | [`examples/kubernetes`](examples/kubernetes) |
+
+Jenkins and Harness have their own packages under [`integrations/`](integrations).
 
 ## Getting started
 
 ```
 npm install
-npm run generate      # writes worker/openapi.json, worker/src/pages/index.html.ts,
-                       # worker/src/pages/widget.js.ts, and packages/grid-aware/src/client.gen.ts
+npm run generate      # writes packages/core/openapi.json, packages/grid-aware/src/client.gen.ts,
+                       # and apps/cloudflare-worker/public/ (landing page and widget bundles)
 npm run typecheck
 npm test
 ```
@@ -27,12 +60,12 @@ npm test
 ### Running locally
 
 ```
-cd worker
+cd apps/cloudflare-worker
 cp .dev.vars.example .dev.vars   # fill in ELECTRICITY_MAPS_TOKEN and ALLOWED_ORIGINS
 npx wrangler dev
 ```
 
-`/v2/*` and `/v1/*` requests need a matching `Origin`/`Referer` header.
+`/v2/*` requests need a matching `Origin`/`Referer` header.
 
 `ELECTRICITY_MAPS_TOKEN` is optional. Without it, non-GB zones (and GB when NESO fails) are served
 from CO2.js's bundled annual averages, with `source: "co2js"` and a `fallback.reason`, and
@@ -41,9 +74,7 @@ the `fallback.reason` text credits them.
 
 ### API versions
 
-`/v2` is current. `/v1` returns the 1.x response shapes (no `attribution`, no `surplus`, and
-`/v1/zones` is a bare map), with `Deprecation: true` and a `Link` header pointing to the `/v2`
-equivalent.
+`/v2` is the only version. `/v1` was removed: use the `/v2` route with the same name.
 
 ### Surplus (GB only)
 
@@ -69,6 +100,37 @@ data are cached for an hour. If either source is down, the fields based on it ar
 | --- | --- | --- |
 | `window` | Up to 48 hours | Lowest average carbon intensity period that fits the job, from NESO's half-hourly forecast for the region (or GB). Earliest wins in there is a tie and `from` may be the current half-hour. |
 | `day` | 2-14 days | The day with `dayRank` 1. |
+
+#### `/v2/suggest`
+
+Returns just the start time of the best window, for scheduling compute.
+
+```
+GET /v2/suggest?regionid=13&duration=90
+```
+
+```json
+{
+  "start": "2026-10-25T13:00:00.000Z",
+  "end": "2026-10-25T14:30:00.000Z",
+  "averageIntensity": 95,
+  "unit": "gCO2eq/kWh",
+  "durationMinutes": 90,
+  "attribution": [{ "source": "neso", "...": "..." }]
+}
+```
+
+| Parameter | |
+| --- | --- |
+| `zone`, `postcode`, `regionid` | Location, as for `/v2/intensity`. |
+| `duration` | Job length in minutes, 1 to 2880. Default 30. |
+| `within` | Latest the job may start, in minutes from now, 1 to 2880. Default: anywhere in the next 48 hours. |
+| `band` | `low`, `moderate` or `high`. Return the earliest window in which every period is at or below it, instead of the cleanest. If there is none, the cleanest window is returned and `withinBand` is `false`. |
+
+Works for every zone: GB from NESO's half-hourly forecast, elsewhere from Electricity Maps' hourly
+forecast, so `duration` is rounded up to whole periods of that length. `start` is never earlier than
+now. It is the current time, with a `fallback.reason`, when no window can be worked out, such as
+when the forecast is unavailable. It picks windows the same way as `derived.suggested.window`.
 
 #### Day ranking
 
@@ -115,7 +177,7 @@ used. Keep these with the data if you display or redistribute it.
 ### Deploying
 
 ```
-cd worker
+cd apps/cloudflare-worker
 npx wrangler login                        # once
 npx wrangler secret put ELECTRICITY_MAPS_TOKEN
 npx wrangler secret put ALLOWED_ORIGINS
@@ -147,10 +209,11 @@ under the scope and the same Trusted Publisher link). JSR gets the bundled `dist
 ## Versioning
 
 Root `package.json`'s `version` is the single source of truth for the whole repo. `npm run
-generate` (run in CI, and in the pre-commit hook) copies it into `worker/package.json`,
-`packages/grid-aware/package.json`, `packages/grid-aware/jsr.json`, `packages/cli/package.json` and
-`packages/cli/jsr.json` via `scripts/sync-version.mjs`;
-the OpenAPI `info.version` in `worker/src/app.ts` reads `worker/package.json` directly. So bumping
+generate` (run in CI, and in the pre-commit hook) copies it into `apps/cloudflare-worker/package.json`,
+`packages/core/package.json`, `packages/grid-aware/package.json`, `packages/grid-aware/jsr.json`, `packages/cli/package.json` and
+`packages/cli/jsr.json`, `integrations/docker-plugin/package.json`, `integrations/gate/package.json` and the `<revision>` in
+`integrations/jenkins/pom.xml` via `scripts/sync-version.mjs`;
+the OpenAPI `info.version` in `packages/core/src/app.ts` reads `packages/core/package.json` directly. So bumping
 the version only means editing root `package.json` and committing the files the pre-commit hook
 regenerates. Pushing that to `main` makes CI's `release` job cut the matching git tag / GitHub
 release automatically, which triggers the JSR publishes.
