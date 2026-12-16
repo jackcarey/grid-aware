@@ -73,12 +73,12 @@ public class GridAwareDispatcher extends QueueTaskDispatcher {
         GridAwareClient.Settings settings = config.settings(property == null ? null : property.location());
         if (settings == null) return release(item);
 
-        Band goodEnough = property != null && property.getMaxBand() != null
-                ? GridAwareJobProperty.parseLimit(property.getMaxBand(), config.maxBandOrDefault())
-                : config.maxBandOrDefault();
-        int delayMinutes = property != null && property.getMaxDelayMinutes() != null
-                ? property.getMaxDelayMinutes()
-                : config.getMaxDelayMinutes();
+        String jobBand = property == null ? null : property.getMaxBand();
+        Band goodEnough = jobBand == null
+                ? config.maxBandOrDefault()
+                : GridAwareJobProperty.parseLimit(jobBand, config.maxBandOrDefault());
+        Integer jobDelay = property == null ? null : property.getMaxDelayMinutes();
+        int delayMinutes = jobDelay == null ? config.getMaxDelayMinutes() : jobDelay;
 
         Instant now = clock.instant();
         Instant deadline = Instant.ofEpochMilli(item.getInQueueSince()).plus(Duration.ofMinutes(delayMinutes));
@@ -144,7 +144,8 @@ public class GridAwareDispatcher extends QueueTaskDispatcher {
         private final String message;
 
         Blockage(GridAwareClient.Suggestion best, Instant until) {
-            String average = best.averageIntensity() == null ? "" : ", about " + Math.round(best.averageIntensity()) + " gCO2eq/kWh";
+            Double averageIntensity = best.averageIntensity();
+            String average = averageIntensity == null ? "" : ", about " + Math.round(averageIntensity) + " gCO2eq/kWh";
             this.message = "Waiting for a cleaner time on the grid (best window starts "
                     + WHEN.format(best.start().atZone(ZoneId.systemDefault())) + average + "); will run by "
                     + WHEN.format(until.atZone(ZoneId.systemDefault()));

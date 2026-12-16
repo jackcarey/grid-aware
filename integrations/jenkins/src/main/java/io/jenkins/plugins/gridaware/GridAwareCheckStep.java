@@ -99,6 +99,8 @@ public class GridAwareCheckStep extends Step {
     }
 
     private static final class Execution extends SynchronousNonBlockingStepExecution<Boolean> {
+        private static final long serialVersionUID = 1L;
+
         private final transient GridAwareCheckStep step;
 
         Execution(StepContext context, GridAwareCheckStep step) {
