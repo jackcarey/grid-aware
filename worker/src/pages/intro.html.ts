@@ -50,9 +50,8 @@ export const introHtml = `<h1>grid-aware</h1>
       );
       responseEl.textContent = JSON.stringify(data, null, 2);
       // The widget doesn't request surplus, so fetch it here to show the full shape (GB only).
-      const region = data.location.region.id;
-      if (data.source === "neso" && region !== undefined) {
-        fetch("/v2/intensity?surplus=true&regionid=" + region)
+      if (data.source === "neso") {
+        fetch("/v2/intensity?surplus=true")
           .then((res) => (res.ok ? res.json() : undefined))
           .then((full) => {
             if (full) responseEl.textContent = JSON.stringify(full, null, 2);
