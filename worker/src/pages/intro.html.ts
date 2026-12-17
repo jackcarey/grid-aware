@@ -18,6 +18,7 @@ export const introHtml = `<h1>grid-aware</h1>
   <p>Generation mix:</p>
   <ol id="live-mix-list"><li>unknown</li></ol>
 </div>
+<p id="live-window" hidden></p>
 <details>
   <summary>Full API response</summary>
   <pre id="live-response">loading&hellip;</pre>
@@ -28,6 +29,7 @@ export const introHtml = `<h1>grid-aware</h1>
   const valueEl = document.getElementById("live-intensity-value");
   const mixEl = document.getElementById("live-mix");
   const mixListEl = document.getElementById("live-mix-list");
+  const windowEl = document.getElementById("live-window");
   const responseEl = document.getElementById("live-response");
   const attributionEl = document.getElementById("live-attribution");
   const liveQueryEl = document.getElementById("live-query");
@@ -54,7 +56,16 @@ export const introHtml = `<h1>grid-aware</h1>
         fetch("/v2/intensity?surplus=true")
           .then((res) => (res.ok ? res.json() : undefined))
           .then((full) => {
-            if (full) responseEl.textContent = JSON.stringify(full, null, 2);
+            if (!full) return;
+            responseEl.textContent = JSON.stringify(full, null, 2);
+            const win = full.surplus?.derived?.suggested?.window;
+            if (win) {
+              const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+              windowEl.textContent =
+                "Suggested time to run compute: " + fmt.format(new Date(win.from)) + " to " +
+                fmt.format(new Date(win.to)) + " (about " + win.averageIntensity + " " + win.unit + ").";
+              windowEl.hidden = false;
+            }
           })
           .catch(() => {});
       }
