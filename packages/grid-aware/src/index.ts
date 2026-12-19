@@ -1,4 +1,4 @@
-import { createGridAwareClient, type GridIntensityData } from "./client.js";
+import { createGridAwareClient, expiryOf, type GridIntensityData } from "./client.js";
 
 export {
   createGridAwareClient,
@@ -19,7 +19,7 @@ export interface GridAwareOptions {
   regionid?: number;
   /** Turns the response into the `data-grid-aware` value. Default: just use the band ("low", "medium", "high"). */
   mapBand?: (data: GridIntensityData) => string;
-  /** How long to reuse a fetched result, in ms. `0` = always fetch fresh. Default: 30 minutes. */
+  /** The longest to reuse a fetched result, in ms. `0` = always fetch fresh. Default: 30 minutes. */
   maxAgeMs?: number;
   /** Auto-refresh on a timer? Default: yes. */
   autoRefresh?: boolean;
@@ -34,6 +34,8 @@ export interface GridAwareHandle {
 }
 
 const DEFAULT_MAX_AGE_MS = 30 * 60 * 1000;
+// Stops an already-expired response, or a fast visitor clock, causing back-to-back requests.
+const MIN_REUSE_MS = 60 * 1000;
 
 function unknownIntensityData(): GridIntensityData {
   return {
@@ -68,24 +70,32 @@ function intensityRequestUrl(
 interface CacheEntry {
   data: GridIntensityData;
   fetchedAt: number;
+  /** From the API's `Expires` header. */
+  expiresAt?: number;
+}
+
+/** When to stop using an entry: the API's expiry or `maxAgeMs`, whichever comes first. */
+function staleAt(entry: CacheEntry, maxAgeMs: number): number {
+  const apiExpiry = Math.max(entry.expiresAt ?? Infinity, entry.fetchedAt + MIN_REUSE_MS);
+  return Math.min(entry.fetchedAt + maxAgeMs, apiExpiry);
 }
 
 // One cache, backed by sessionStorage so it survives a full page reload (initGridAwareBlocking's
 // only chance to reuse anything) and doubles as initGridAware's in-page cache too.
-function readCache(key: string, maxAgeMs: number): GridIntensityData | undefined {
+function readCache(key: string, maxAgeMs: number): CacheEntry | undefined {
   try {
     const raw = sessionStorage.getItem(key);
     if (!raw) return undefined;
     const entry = JSON.parse(raw) as CacheEntry;
-    return Date.now() - entry.fetchedAt < maxAgeMs ? entry.data : undefined;
+    return Date.now() < staleAt(entry, maxAgeMs) ? entry : undefined;
   } catch {
     return undefined; // sessionStorage can be unavailable (private mode, quota, etc.) - just skip the cache
   }
 }
 
-function writeCache(key: string, data: GridIntensityData): void {
+function writeCache(key: string, entry: CacheEntry): void {
   try {
-    sessionStorage.setItem(key, JSON.stringify({ data, fetchedAt: Date.now() } satisfies CacheEntry));
+    sessionStorage.setItem(key, JSON.stringify(entry));
   } catch {
     // Same as above - caching is a nice-to-have, never worth failing the page over.
   }
@@ -103,7 +113,7 @@ export interface GridAwareBlockingOptions {
   regionid?: number;
   /** Turns the response into your `data-grid-aware` value. Default: just use the band ("low", "high", etc). */
   mapBand?: (data: GridIntensityData) => string;
-  /** How long to reuse a cached result in ms. `0` = always fetch fresh. Default: 30 minutes. */
+  /** The longest to reuse a cached result in ms. `0` = always fetch fresh. Default: 30 minutes. */
   maxAgeMs?: number;
 }
 
@@ -122,7 +132,7 @@ export function initGridAwareBlocking(options: GridAwareBlockingOptions): void {
   const maxAgeMs = options.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
   const cacheKey = `grid-aware:${url}`;
 
-  let data = maxAgeMs > 0 ? readCache(cacheKey, maxAgeMs) : undefined;
+  let data = maxAgeMs > 0 ? readCache(cacheKey, maxAgeMs)?.data : undefined;
 
   if (!data) {
     try {
@@ -133,7 +143,10 @@ export function initGridAwareBlocking(options: GridAwareBlockingOptions): void {
         throw new Error(`request failed with status ${xhr.status}`);
       }
       data = JSON.parse(xhr.responseText) as GridIntensityData;
-      if (maxAgeMs > 0) writeCache(cacheKey, data);
+      const expires = Date.parse(xhr.getResponseHeader("Expires") ?? "");
+      if (maxAgeMs > 0) {
+        writeCache(cacheKey, { data, fetchedAt: Date.now(), expiresAt: Number.isNaN(expires) ? undefined : expires });
+      }
     } catch (error) {
       console.error("grid-aware: blocking fetch failed", error);
       data = unknownIntensityData();
@@ -170,10 +183,23 @@ export function initGridAware(options: GridAwareOptions): GridAwareHandle {
     document.documentElement.dataset.gridAware = band;
   }
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+
+  // Timed from when the data was fetched: a fixed interval fires just before a slow fetch's
+  // cache entry expires, reuses it, and only refetches every other tick.
+  function scheduleRefresh(delayMs: number): void {
+    // A 0ms delay would hammer the API, so a timer only makes sense with a real maxAgeMs.
+    if (stopped || !autoRefresh || maxAgeMs <= 0) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => void refresh(), delayMs);
+  }
+
   async function refresh(): Promise<void> {
     const cached = maxAgeMs > 0 ? readCache(cacheKey, maxAgeMs) : undefined;
     if (cached) {
-      applyBand(cached);
+      applyBand(cached.data);
+      scheduleRefresh(staleAt(cached, maxAgeMs) - Date.now());
       return;
     }
 
@@ -187,25 +213,23 @@ export function initGridAware(options: GridAwareOptions): GridAwareHandle {
     } catch (error) {
       console.error("grid-aware: failed to fetch intensity", error);
       applyBand(unknownIntensityData());
+      scheduleRefresh(maxAgeMs);
       return;
     }
 
-    if (maxAgeMs > 0) writeCache(cacheKey, data);
+    const entry: CacheEntry = { data, fetchedAt: Date.now(), expiresAt: expiryOf.get(data) };
+    if (maxAgeMs > 0) writeCache(cacheKey, entry);
     applyBand(data);
+    scheduleRefresh(staleAt(entry, maxAgeMs) - Date.now());
   }
 
   void refresh();
-  // A 0ms interval would hammer the API, so a timer only makes sense when there's
-  // a real cadence to run it at.
-  const timer =
-    autoRefresh && maxAgeMs > 0
-      ? setInterval(() => void refresh(), maxAgeMs)
-      : undefined;
 
   return {
     refresh,
     stop(): void {
-      if (timer) clearInterval(timer);
+      stopped = true;
+      clearTimeout(timer);
     },
   };
 }

@@ -62,6 +62,7 @@ minutes instead of `true` (e.g. `surplus=90`, max 2880) to size `suggested.windo
 
 `derived` figures are calculated by grid-aware, not published by NESO or Elexon. BMRS and wind
 data are cached for an hour. If either source is down, the fields based on it are left out.
+Responses say how long they stay fresh in the `Cache-Control` and `Expires` headers.
 
 #### Suggested times
 

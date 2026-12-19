@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { CO2JS_ATTRIBUTION, ELECTRICITY_MAPS_ATTRIBUTION } from "../attribution.js";
-import { cachedJson, ELECTRICITY_MAPS_CACHE_TTL_SECONDS } from "../cache.js";
+import { cachedJson, ELECTRICITY_MAPS_CACHE_TTL_SECONDS, newFreshness } from "../cache.js";
 import * as co2js from "../providers/co2js.js";
 import * as electricityMaps from "../providers/electricityMaps.js";
 import { ZoneListSchema, ZoneListV1Schema } from "../schemas.js";
@@ -43,6 +43,7 @@ async function getZones(c: Context<AppEnv>): Promise<ZoneListResponse> {
     ELECTRICITY_MAPS_CACHE_TTL_SECONDS,
     deps.cache,
     async () => ({ zones: await electricityMaps.listZones(token), attribution: [ELECTRICITY_MAPS_ATTRIBUTION] }),
+    newFreshness(),
   ).catch(co2jsZones);
 }
 

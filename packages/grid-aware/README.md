@@ -61,11 +61,13 @@ handle.stop();
 carries GB DNO region detail for NESO regional responses), so you can also drive your own visible
 UI from it, not just the `data-grid-aware` attribute.
 
-`maxAgeMs` (default 30 minutes) is how long a fetched response is reused: a `refresh()` call within
-that window reuses the cached data instead of hitting the network. Pass `0` to always fetch fresh.
+A fetched response is reused until the API's `Expires` header says it's stale, or for `maxAgeMs`
+(default 30 minutes) if that comes first: a `refresh()` call before then reuses the cached data
+instead of hitting the network. It's always reused for at least a minute, unless `maxAgeMs` is
+shorter. Pass `0` to always fetch fresh data.
 
-`autoRefresh` (default `true`) controls whether a recurring timer calls `refresh()` automatically,
-at the `maxAgeMs` cadence. Set it to `false` to only fetch on load and on your own explicit
+`autoRefresh` (default `true`) controls whether a timer calls `refresh()` automatically when the
+cached response goes stale. Set it to `false` to only fetch on load and on your own explicit
 `refresh()` calls.
 
 ## Fetching data directly

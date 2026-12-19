@@ -32,6 +32,9 @@ export interface GridAwareClient {
   ): Promise<SuggestedWindow | undefined>;
 }
 
+/** When the worker says each response goes stale. Kept beside the data so the public types don't change. */
+export const expiryOf = new WeakMap<GridIntensityData, number>();
+
 /** A typed fetch client for a grid-aware worker's API. */
 export function createGridAwareClient(baseUrl: string): GridAwareClient {
   const client = createClient<paths>({ baseUrl });
@@ -39,7 +42,7 @@ export function createGridAwareClient(baseUrl: string): GridAwareClient {
   async function fetchIntensity(
     query: IntensityQuery & { horizon: "latest" | ForecastHorizon },
   ): Promise<GridIntensityData> {
-    const { data, error } = await client.GET("/v2/intensity", {
+    const { data, error, response } = await client.GET("/v2/intensity", {
       params: {
         query: {
           ...query,
@@ -48,6 +51,8 @@ export function createGridAwareClient(baseUrl: string): GridAwareClient {
       },
     });
     if (error || !data) throw new Error("grid-aware: failed to fetch intensity data");
+    const expires = Date.parse(response.headers.get("Expires") ?? "");
+    if (!Number.isNaN(expires)) expiryOf.set(data, expires);
     return data;
   }
 

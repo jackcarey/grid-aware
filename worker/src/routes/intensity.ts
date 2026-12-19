@@ -5,8 +5,11 @@ import {
   BMRS_CACHE_TTL_SECONDS,
   cachedJson,
   ELECTRICITY_MAPS_CACHE_TTL_SECONDS,
+  type Freshness,
   NESO_CACHE_TTL_SECONDS,
   NESO_WIND_CACHE_TTL_SECONDS,
+  newFreshness,
+  withCacheHeaders,
   withEdgeCache,
 } from "../cache.js";
 import {
@@ -159,18 +162,18 @@ interface DayData {
  * cached, so changing our response shape never serves a stale one, and each dataset is cached
  * separately so one outage doesn't block the others. Failures are swallowed: the intensity matters more.
  */
-async function getDayData(cache: CacheStore, cacheKeyPrefix: string): Promise<DayData> {
+async function getDayData(cache: CacheStore, cacheKeyPrefix: string, usedBy: Freshness): Promise<DayData> {
   const [surplus, demand, wind] = await Promise.all([
     cachedJson(`${cacheKeyPrefix}-ocnmfd`, BMRS_CACHE_TTL_SECONDS, cache, async () => {
       const { data } = await bmrs.getDailySurplus();
       // Throwing keeps an empty reply out of the cache.
       if (!data.length) throw new UpstreamError("BMRS returned no surplus forecast", "bmrs");
       return data;
-    }).catch(() => undefined),
-    cachedJson(`${cacheKeyPrefix}-ndfd`, BMRS_CACHE_TTL_SECONDS, cache, async () => (await bmrs.getDailyDemand()).data).catch(
+    }, usedBy).catch(() => undefined),
+    cachedJson(`${cacheKeyPrefix}-ndfd`, BMRS_CACHE_TTL_SECONDS, cache, async () => (await bmrs.getDailyDemand()).data, usedBy).catch(
       () => undefined,
     ),
-    cachedJson(`${cacheKeyPrefix}-wind-14d`, NESO_WIND_CACHE_TTL_SECONDS, cache, nesoDataPortal.getDailyWind).catch(
+    cachedJson(`${cacheKeyPrefix}-wind-14d`, NESO_WIND_CACHE_TTL_SECONDS, cache, nesoDataPortal.getDailyWind, usedBy).catch(
       () => undefined,
     ),
   ]);
@@ -211,6 +214,7 @@ async function resolveResponse(
   cache: CacheStore,
   allRegionsCacheKey: string,
   isOverRegionalRateLimit: () => Promise<boolean>,
+  usedBy: Freshness,
 ): Promise<IntensityBody> {
   if (target.kind === "electricitymaps") {
     if (!electricityMapsToken) {
@@ -266,6 +270,7 @@ async function resolveResponse(
       NESO_CACHE_TTL_SECONDS,
       cache,
       () => neso.getRegionalNational(horizon),
+      usedBy,
     );
     region = allRegions.data.find((r) => r.regionid === target.regionId);
   } else {
@@ -418,6 +423,7 @@ async function handleIntensity(
   const allRegionsCacheKey = `${origin}/__cache/neso-regional-all?horizon=${horizon}`;
   const dayDataCacheKeyPrefix = `${origin}/__cache/day`;
 
+  const freshness = newFreshness();
   let response: Response;
   try {
     response = await withEdgeCache(
@@ -427,7 +433,7 @@ async function handleIntensity(
       async () => {
         const wantsSurplus = surplus !== "false" && target.kind !== "electricitymaps";
         const jobMinutes = typeof surplus === "number" ? surplus : DEFAULT_JOB_MINUTES;
-        const resolve = (h: Horizon) =>
+        const resolve = (h: Horizon, usedBy: Freshness) =>
           resolveResponse(
             target,
             h,
@@ -436,27 +442,33 @@ async function handleIntensity(
             deps.cache,
             allRegionsCacheKey,
             deps.isOverRegionalRateLimit,
+            usedBy,
           );
         // Started before the intensity call so the upstreams run in parallel.
-        const dayData = wantsSurplus ? getDayData(deps.cache, dayDataCacheKeyPrefix) : undefined;
+        const dayData = wantsSurplus ? getDayData(deps.cache, dayDataCacheKeyPrefix, freshness) : undefined;
         // The suggested window needs the next 48 hours, which a 48h request fetches anyway.
+        const next48hInputs = newFreshness();
         const next48h =
           wantsSurplus && horizon !== "48h"
             ? cachedJson(
                 `${origin}/__cache/neso-48h?${nesoTargetKey(target)}`,
                 NESO_CACHE_TTL_SECONDS,
                 deps.cache,
-                async () => (await resolve("48h")).forecast ?? [],
+                async () => (await resolve("48h", next48hInputs)).forecast ?? [],
+                freshness,
+                next48hInputs,
               ).catch(() => undefined)
             : undefined;
-        let body = await resolve(horizon);
+        let body = await resolve(horizon, freshness);
         if (dayData) {
           const forecast48h = horizon === "48h" ? body.forecast : await next48h;
           body = withSurplus(body, await dayData, forecast48h, jobMinutes);
         }
         return c.json(present(body), 200);
       },
+      freshness,
     );
+    response = withCacheHeaders(response);
   } catch (err) {
     // Caller-caused errors (bad config, forbidden) stay as errors; only upstream
     // failure falls back, and throwing before withEdgeCache resolves keeps it uncached.
@@ -477,6 +489,7 @@ async function handleIntensity(
         deps.cache,
         allRegionsCacheKey,
         deps.isOverRegionalRateLimit,
+        newFreshness(),
       ).catch((emErr: Error) => void (reason += `; ${emErr.message}`));
       if (body) return c.json(present(body), 200);
     }

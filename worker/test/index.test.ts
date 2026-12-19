@@ -1037,6 +1037,28 @@ describe("app: /v2/intensity surplus", () => {
     expect(surplusCalls).toHaveLength(1);
   });
 
+  it("never lets a response outlive the data it was built from", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T00:00:00Z") });
+    vi.stubGlobal("fetch", routedFetch());
+    const app = createApp(buildDeps());
+    const get = (url: string) => app.request(url, { headers: { Origin: ALLOWED_ORIGIN } });
+
+    const first = await get("/v2/intensity?regionid=13&surplus=true");
+    expect(first.headers.get("Cache-Control")).toBe("private, max-age=1800");
+    expect(first.headers.get("Expires")).toBe("Thu, 01 Jan 2026 00:30:00 GMT");
+
+    // The day data has 10 minutes left, so a response built from it does too.
+    vi.setSystemTime(new Date("2026-01-01T00:50:00Z"));
+    const later = await get("/v2/intensity?regionid=13&horizon=24h&surplus=true");
+    expect(later.headers.get("Cache-Control")).toBe("private, max-age=600");
+
+    vi.setSystemTime(new Date("2026-01-01T00:55:00Z"));
+    const hit = await get("/v2/intensity?regionid=13&horizon=24h&surplus=true");
+    expect(hit.headers.get("Cache-Control")).toBe("private, max-age=300");
+    expect(hit.headers.get("Expires")).toBe("Thu, 01 Jan 2026 01:00:00 GMT");
+    vi.useRealTimers();
+  });
+
   it("still serves intensity, without the national surplus, when BMRS fails", async () => {
     vi.stubGlobal("fetch", routedFetch(503));
     const app = createApp(buildDeps());

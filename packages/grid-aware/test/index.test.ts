@@ -187,6 +187,83 @@ describe("initGridAware", () => {
     handle.stop();
     vi.useRealTimers();
   });
+
+  const lowResponse = () =>
+    new Response(JSON.stringify({ carbonIntensity: { value: 100, band: "low" } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it("auto-refreshes on time when the fetch is slow", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      () => new Promise<Response>((resolve) => setTimeout(() => resolve(lowResponse()), 1_000)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const handle = initGridAware({ apiBaseUrl: "https://example.com", maxAgeMs: 60_000 });
+    // 1s for the first fetch, then a full maxAgeMs
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    handle.stop();
+    vi.useRealTimers();
+  });
+
+  it("auto-refreshes when a reused cache entry expires, not maxAgeMs after page load", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => lowResponse());
+    vi.stubGlobal("fetch", fetchMock);
+
+    initGridAware({ apiBaseUrl: "https://example.com", maxAgeMs: 60_000, autoRefresh: false });
+    await vi.advanceTimersByTimeAsync(45_000);
+    const handle = initGridAware({ apiBaseUrl: "https://example.com", maxAgeMs: 60_000 });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    handle.stop();
+    vi.useRealTimers();
+  });
+
+  const expiringIn = (ms: number) =>
+    new Response(JSON.stringify({ carbonIntensity: { value: 100, band: "low" } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json", Expires: new Date(Date.now() + ms).toUTCString() },
+    });
+
+  it.each([
+    ["at the API's Expires time", 120_000, 120_000],
+    ["no sooner than a minute if already expired", -120_000, 60_000],
+    ["at maxAgeMs if Expires is later", 3_600_000, 300_000],
+  ])("refetches %s", async (_, expiresInMs, refetchAfterMs) => {
+    vi.useFakeTimers({ now: new Date("2026-01-01T00:00:00Z") });
+    const fetchMock = vi.fn(async () => expiringIn(expiresInMs));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const handle = initGridAware({ apiBaseUrl: "https://example.com", maxAgeMs: 300_000 });
+    await vi.advanceTimersByTimeAsync(refetchAfterMs - 1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    handle.stop();
+    vi.useRealTimers();
+  });
+
+  it("does not schedule another refresh if stopped mid-fetch", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      () => new Promise<Response>((resolve) => setTimeout(() => resolve(lowResponse()), 1_000)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const handle = initGridAware({ apiBaseUrl: "https://example.com", maxAgeMs: 60_000 });
+    handle.stop();
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.useRealTimers();
+  });
 });
 
 describe("initGridAwareBlocking", () => {
@@ -209,6 +286,9 @@ describe("initGridAwareBlocking", () => {
       responseText = okResponse;
       open() { }
       send() { }
+      getResponseHeader(): string | null {
+        return null;
+      }
     }
     vi.stubGlobal("XMLHttpRequest", MockXHR);
 
@@ -226,6 +306,9 @@ describe("initGridAwareBlocking", () => {
         requestedUrl = url;
       }
       send() { }
+      getResponseHeader(): string | null {
+        return null;
+      }
     }
     vi.stubGlobal("XMLHttpRequest", MockXHR);
 
@@ -241,6 +324,9 @@ describe("initGridAwareBlocking", () => {
       responseText = "";
       open() { }
       send() { }
+      getResponseHeader(): string | null {
+        return null;
+      }
     }
     vi.stubGlobal("XMLHttpRequest", MockXHR);
 
@@ -262,6 +348,9 @@ describe("initGridAwareBlocking", () => {
         requests++;
       }
       send() { }
+      getResponseHeader(): string | null {
+        return null;
+      }
     }
     vi.stubGlobal("XMLHttpRequest", MockXHR);
 
@@ -283,6 +372,9 @@ describe("initGridAwareBlocking", () => {
         requests++;
       }
       send() { }
+      getResponseHeader(): string | null {
+        return null;
+      }
     }
     vi.stubGlobal("XMLHttpRequest", MockXHR);
 
@@ -290,6 +382,32 @@ describe("initGridAwareBlocking", () => {
     vi.advanceTimersByTime(60_000);
     initGridAwareBlocking({ apiBaseUrl: "https://example.com", maxAgeMs: 60_000 });
 
+    expect(requests).toBe(2);
+    vi.useRealTimers();
+  });
+
+  it("fetches again once the API's Expires time passes", () => {
+    vi.useFakeTimers({ now: new Date("2026-01-01T00:00:00Z") });
+    let requests = 0;
+    class MockXHR {
+      status = 200;
+      responseText = okResponse;
+      open() {
+        requests++;
+      }
+      send() { }
+      getResponseHeader(name: string): string | null {
+        return name === "Expires" ? "Thu, 01 Jan 2026 00:02:00 GMT" : null;
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", MockXHR);
+
+    initGridAwareBlocking({ apiBaseUrl: "https://example.com" });
+    vi.advanceTimersByTime(119_999);
+    initGridAwareBlocking({ apiBaseUrl: "https://example.com" });
+    expect(requests).toBe(1);
+    vi.advanceTimersByTime(1);
+    initGridAwareBlocking({ apiBaseUrl: "https://example.com" });
     expect(requests).toBe(2);
     vi.useRealTimers();
   });
@@ -303,6 +421,9 @@ describe("initGridAwareBlocking", () => {
         requests++;
       }
       send() { }
+      getResponseHeader(): string | null {
+        return null;
+      }
     }
     vi.stubGlobal("XMLHttpRequest", MockXHR);
 
