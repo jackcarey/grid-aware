@@ -125,4 +125,38 @@ export const introHtml = `<h1>grid-aware</h1>
 </p>
 <pre>&lt;script src="<span class="this-worker-url">https://your-deployed-url.com</span>/grid-aware/blocking.js"
         data-api-base-url="<span class="this-worker-url">https://your-deployed-url.com</span>"&gt;&lt;/script&gt;</pre>
+
+<h2 id="when-to-run">When to run a job</h2>
+<p>GB only.</p>
+<ul>
+  <li>Next 48 hours: <code>?window=90</code> (job length in minutes) returns <code>suggestedWindow</code>,
+    the stretch with the lowest forecast carbon intensity.</li>
+  <li>Further out: <code>?surplus=true</code> returns <code>surplus.derived.suggested.day</code>. There's
+    no intensity forecast that far ahead, so it's picked on spare capacity and wind. Treat it as a
+    rough guess.</li>
+</ul>
+<p>Trimmed to the relevant fields, <code>?window=90</code> returns:</p>
+<pre>{
+  "suggestedWindow": {
+    "from": "2026-10-25T18:30Z",
+    "to": "2026-10-25T20:00Z",
+    "averageIntensity": 67,
+    "unit": "gCO2eq/kWh"
+  }
+}</pre>
+<p>and <code>?surplus=true</code>:</p>
+<pre>{
+  "surplus": {
+    "derived": {
+      "suggested": {
+        "day": {
+          "date": "2026-10-29",
+          "surplus": 9000,
+          "percentageOfDemand": 30,
+          "windPercentageOfCapacity": 58.4
+        }
+      }
+    }
+  }
+}</pre>
 `;

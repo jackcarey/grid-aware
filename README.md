@@ -71,6 +71,41 @@ Responses say how long they stay fresh in the `Cache-Control` and `Expires` head
 | `window` | Up to 48 hours | Lowest average carbon intensity period that fits the job, from NESO's half-hourly forecast for the region (or GB). Earliest wins in there is a tie and `from` may be the current half-hour. |
 | `day` | 2-14 days | The day with `dayRank` 1. |
 
+For the next 48 hours, ask with `?window=90` (job length in minutes) and read `suggestedWindow`.
+For longer waits, ask with `?surplus=true` and read `surplus.derived.suggested.day`.
+
+Trimmed to the relevant fields, `?window=90` returns:
+
+```json
+{
+  "suggestedWindow": {
+    "from": "2026-10-25T18:30Z",
+    "to": "2026-10-25T20:00Z",
+    "averageIntensity": 67,
+    "unit": "gCO2eq/kWh"
+  }
+}
+```
+
+and `?surplus=true`:
+
+```json
+{
+  "surplus": {
+    "derived": {
+      "suggested": {
+        "day": {
+          "date": "2026-10-29",
+          "surplus": 9000,
+          "percentageOfDemand": 30,
+          "windPercentageOfCapacity": 58.4
+        }
+      }
+    }
+  }
+}
+```
+
 #### Day ranking
 
 Days are scored by:
