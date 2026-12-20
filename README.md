@@ -76,9 +76,8 @@ Responses say how long they stay fresh in the `Cache-Control` and `Expires` head
 Days are scored by:
 
 1. Spare capacity (`surplus` above 0) first, so extra load doesn't land on a grid short of capacity.
-2. Wind share, as a stand-in for lower carbon, since there's no intensity forecast this far ahead. Wind is used because it's the only generation type with a 14-day forecast in NESO's data portal. Days within 5% of each other count as equal, as the forecast isn't that precise.
-3. Higher `percentageOfDemand` (surplus as a % of forecast demand), since the same spare MW is more headroom on a quieter day. Raw MW is used if there's no demand forecast.
-4. The earlier date, so no two days share a rank and compute happens sooner.
+2. Most wind, as a stand-in for lower carbon, since there's no intensity forecast this far ahead. Wind is used because it's the only generation type with a 14-day forecast in NESO's data portal. Days without a wind forecast come last.
+3. The earlier date, so no two days share a rank and compute happens sooner.
 
 ### CLI
 

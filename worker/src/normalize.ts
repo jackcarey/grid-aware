@@ -29,17 +29,12 @@ export function normalizeBmrsSurplus(surplus: readonly BmrsSurplusDaily[]): Bmrs
   };
 }
 
-/** In percentage points of wind capacity. Wind forecasts aren't precise enough for smaller gaps to mean a day is cleaner. */
-const WIND_GROUP_POINTS = 5;
-
 /**
  * Gives each day its surplus as a share of demand, since raw MW means different things in winter
  * and summer, and its forecast wind share. Ranks days 1..n by:
  * 1. a positive surplus, so the grid isn't short of capacity;
- * 2. wind, grouping days within WIND_GROUP_POINTS of the windiest day left;
- * 3. the highest share of demand (raw MW if no day has a demand forecast, since mixing the two
- *    would favour whichever days happen to lack one);
- * 4. the soonest date.
+ * 2. the most wind, with days missing a forecast last;
+ * 3. the soonest date.
  */
 export function deriveSurplusDays(
   bmrs: BmrsSurplus,
@@ -57,30 +52,13 @@ export function deriveSurplusDays(
         ? Math.round((day.surplus / dayDemand) * 1000) / 10
         : undefined,
       wind: windByDate.get(day.date),
-      windGroup: Number.POSITIVE_INFINITY,
     };
   });
 
-  let group = 0;
-  let groupTop = Number.POSITIVE_INFINITY;
-  const windy = days
-    .filter((d) => d.surplus > 0 && d.wind !== undefined)
-    .sort((a, b) => (b.wind ?? 0) - (a.wind ?? 0));
-  for (const day of windy) {
-    if ((day.wind ?? 0) < groupTop - WIND_GROUP_POINTS) {
-      group++;
-      groupTop = day.wind ?? 0;
-    }
-    day.windGroup = group;
-  }
-
-  const byShare = days.some((d) => d.share !== undefined);
-  const score = (d: (typeof days)[number]) => (byShare ? (d.share ?? Number.NEGATIVE_INFINITY) : d.surplus);
   const ranked = [...days].sort(
     (a, b) =>
       Number(b.surplus > 0) - Number(a.surplus > 0) ||
-      (a.windGroup === b.windGroup ? 0 : a.windGroup < b.windGroup ? -1 : 1) ||
-      (score(a) === score(b) ? 0 : score(a) > score(b) ? -1 : 1) ||
+      (b.wind ?? -1) - (a.wind ?? -1) ||
       a.date.localeCompare(b.date),
   );
 
