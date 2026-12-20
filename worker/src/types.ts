@@ -111,6 +111,8 @@ export interface GridIntensityResponse {
   forecast?: ForecastPoint[];
   /** GB only: Electricity Maps and CO2.js responses never carry it. */
   surplus?: Surplus;
+  /** GB only, and only when `window` was asked for. */
+  suggestedWindow?: SuggestedWindow;
   /** One entry per source whose data is in this response. */
   attribution: Attribution[];
   fallback?: Fallback;

@@ -20,6 +20,7 @@ import {
 } from "../errors.js";
 import { isUkRequest, toOutwardPostcode } from "../geo.js";
 import {
+  bestWindow,
   buildSurplus,
   normalizeBmrsSurplus,
   normalizeElectricityMapsForecast,
@@ -75,9 +76,13 @@ const QuerySchema = z.object({
       description:
         "Adds `surplus` to GB (NESO) responses. Pass a job length in minutes (max 2880) to size `surplus.derived.suggested.window`, or \"true\" for 30.",
     }),
+  window: z.coerce.number().int().min(1).max(2880).optional().openapi({
+    example: 90,
+    description: "A job length in minutes. Adds `suggestedWindow` to GB (NESO) responses.",
+  }),
 });
 
-const V1QuerySchema = QuerySchema.omit({ surplus: true });
+const V1QuerySchema = QuerySchema.omit({ surplus: true, window: true });
 
 type IntensityQuery = z.infer<typeof QuerySchema>;
 
@@ -371,7 +376,7 @@ async function handleIntensity(
   query: IntensityQuery,
   present: (body: IntensityBody) => object,
 ): Promise<Response> {
-  const { zone, postcode, regionid, horizon, source, surplus } = query;
+  const { zone, postcode, regionid, horizon, source, surplus, window } = query;
   const deps = c.get("deps");
   const country = deps.getCountry(c.req.raw);
   const isUk = isUkRequest(country);
@@ -432,6 +437,8 @@ async function handleIntensity(
       deps.cache,
       async () => {
         const wantsSurplus = surplus !== "false" && target.kind !== "electricitymaps";
+        const windowMinutes = target.kind === "electricitymaps" ? undefined : window;
+        const wantsForecast = wantsSurplus || windowMinutes !== undefined;
         const jobMinutes = typeof surplus === "number" ? surplus : DEFAULT_JOB_MINUTES;
         const resolve = (h: Horizon, usedBy: Freshness) =>
           resolveResponse(
@@ -449,7 +456,7 @@ async function handleIntensity(
         // The suggested window needs the next 48 hours, which a 48h request fetches anyway.
         const next48hInputs = newFreshness();
         const next48h =
-          wantsSurplus && horizon !== "48h"
+          target.kind !== "electricitymaps" && wantsForecast && horizon !== "48h"
             ? cachedJson(
                 `${origin}/__cache/neso-48h?${nesoTargetKey(target)}`,
                 NESO_CACHE_TTL_SECONDS,
@@ -460,9 +467,11 @@ async function handleIntensity(
               ).catch(() => undefined)
             : undefined;
         let body = await resolve(horizon, freshness);
-        if (dayData) {
-          const forecast48h = horizon === "48h" ? body.forecast : await next48h;
-          body = withSurplus(body, await dayData, forecast48h, jobMinutes);
+        const forecast48h = horizon === "48h" ? body.forecast : await next48h;
+        if (dayData) body = withSurplus(body, await dayData, forecast48h, jobMinutes);
+        if (windowMinutes !== undefined && forecast48h) {
+          const suggestedWindow = bestWindow(forecast48h, windowMinutes);
+          if (suggestedWindow) body = { ...body, suggestedWindow };
         }
         return c.json(present(body), 200);
       },

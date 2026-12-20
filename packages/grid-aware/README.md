@@ -98,8 +98,8 @@ const window = await client.getSuggestedWindow({ regionid: 13, durationMinutes: 
 
 `durationMinutes` defaults to 30. It's GB only (NESO's forecast), so it returns `undefined` for other
 zones or if the forecast is unavailable. `from` can be the current half-hour, which means "now is
-the best time". The `SuggestedWindow` type is exported. The same data is on `surplus.derived.suggested.window`
-if you request `surplus` through `getCurrentIntensity`/`getForecast`.
+the best time". The `SuggestedWindow` type is exported. You can also pass `window` (minutes) to
+`getCurrentIntensity`/`getForecast` and read `suggestedWindow`.
 
 ## Regenerating the API client
 

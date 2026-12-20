@@ -41,7 +41,7 @@ the `fallback.reason` text credits them.
 
 ### API versions
 
-`/v2` is current. `/v1` returns the 1.x response shapes (no `attribution`, no `surplus`, and
+`/v2` is current. `/v1` returns the 1.x response shapes (no `attribution`, `surplus` or `suggestedWindow`, and
 `/v1/zones` is a bare map), with `Deprecation: true` and a `Link` header pointing to the `/v2`
 equivalent.
 

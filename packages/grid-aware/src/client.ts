@@ -4,11 +4,8 @@ import type { components, paths } from "./client.gen.js";
 /** `/v2/intensity` API response. */
 export type GridIntensityData = components["schemas"]["GridIntensityResponse"];
 export type ForecastHorizon = "24h" | "48h";
-type Surplus = NonNullable<GridIntensityData["surplus"]>;
 /** GB only, since it comes from NESO's forecast. */
-export type SuggestedWindow = NonNullable<
-  NonNullable<NonNullable<Surplus["derived"]>["suggested"]>["window"]
->;
+export type SuggestedWindow = NonNullable<GridIntensityData["suggestedWindow"]>;
 
 export interface IntensityQuery {
   /** Electricity Maps zone code, e.g. `"FR"`. Skip it to auto-detect the visitor's location. */
@@ -19,6 +16,8 @@ export interface IntensityQuery {
   regionid?: number;
   /** Include `surplus` on GB responses. Pass a job length in minutes to size the suggested window (default 30). */
   surplus?: boolean | number;
+  /** A job length in minutes. Adds `suggestedWindow` to GB responses. */
+  window?: number;
 }
 
 export interface GridAwareClient {
@@ -28,7 +27,7 @@ export interface GridAwareClient {
   getForecast(query?: IntensityQuery & { horizon?: ForecastHorizon }): Promise<GridIntensityData>;
   /** Undefined outside GB, or when the forecast is unavailable. `durationMinutes` defaults to 30. */
   getSuggestedWindow(
-    query?: Omit<IntensityQuery, "surplus"> & { durationMinutes?: number },
+    query?: Omit<IntensityQuery, "surplus" | "window"> & { durationMinutes?: number },
   ): Promise<SuggestedWindow | undefined>;
 }
 
@@ -60,9 +59,9 @@ export function createGridAwareClient(baseUrl: string): GridAwareClient {
     getCurrentIntensity: (query = {}) => fetchIntensity({ ...query, horizon: "latest" }),
     getForecast: ({ horizon = "24h", ...query } = {}) => fetchIntensity({ ...query, horizon }),
     // The worker adds the window from its own 48h fetch, so the cheaper "latest" request is enough.
-    getSuggestedWindow: async ({ durationMinutes, ...query } = {}) => {
-      const data = await fetchIntensity({ ...query, horizon: "latest", surplus: durationMinutes ?? true });
-      return data.surplus?.derived?.suggested?.window;
+    getSuggestedWindow: async ({ durationMinutes = 30, ...query } = {}) => {
+      const data = await fetchIntensity({ ...query, horizon: "latest", window: durationMinutes });
+      return data.suggestedWindow;
     },
   };
 }

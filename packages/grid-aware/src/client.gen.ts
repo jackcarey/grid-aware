@@ -23,6 +23,8 @@ export interface paths {
                     source?: "auto" | "electricitymaps" | "neso";
                     /** @description Adds `surplus` to GB (NESO) responses. Pass a job length in minutes (max 2880) to size `surplus.derived.suggested.window`, or "true" for 30. */
                     surplus?: ("true" | "false") | number;
+                    /** @description A job length in minutes. Adds `suggestedWindow` to GB (NESO) responses. */
+                    window?: number;
                 };
                 header?: never;
                 path?: never;
@@ -268,6 +270,17 @@ export interface components {
             /** @description Near-future periods covering the requested horizon window (NESO: 30-minute periods; Electricity Maps: hourly), including the period already summarized above. Present only when `horizon` is "24h" or "48h", and never for CO2.js fallbacks. */
             forecast?: components["schemas"]["ForecastPoint"][];
             surplus?: components["schemas"]["Surplus"];
+            /** @description Lowest average intensity window in the next 48 hours that fits the job length from `window`. Earliest wins a tie. GB only. */
+            suggestedWindow?: {
+                /** @description ISO 8601 UTC. May be the start of the current period. */
+                from: string;
+                /** @description ISO 8601 UTC. */
+                to: string;
+                /** @example 42 */
+                averageIntensity: number;
+                /** @enum {string} */
+                unit: "gCO2eq/kWh";
+            };
             /** @description Credits for each source used in this response. Keep them with the data if you display or redistribute it. */
             attribution: components["schemas"]["Attribution"][];
             /** @description Present when a GB request was redirected from NESO to Electricity Maps because the caller wasn't UK-origin, or when the intended upstream provider failed. Failures fall back from NESO to Electricity Maps' GB zone, then to Electricity Maps' latest annual average via CO2.js (`source: "co2js"`), and only report `band`/`type` as "unknown" if the zone isn't in that dataset either. */

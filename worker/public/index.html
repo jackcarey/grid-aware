@@ -34,7 +34,8 @@
 </p>
 <p>
   Add <code>surplus=true</code> to GB requests for NESO's surplus forecast from
-  <a href="https://bmrs.elexon.co.uk/surplus-forecast-and-margin">Elexon BMRS</a> and a suggested time to run compute.
+  <a href="https://bmrs.elexon.co.uk/surplus-forecast-and-margin">Elexon BMRS</a>, or <code>window=90</code>
+  for the best time in the next 48 hours to run a 90 minute job.
 </p>
 <p>
   Read about the scope and caveats on the <a href="https://jackcarey.co.uk/projects/grid-aware/">project page</a> and <a href="https://jackcarey.co.uk/contact/?subject=grid-aware">get in touch</a> with questions or feedback.
@@ -80,12 +81,12 @@
       responseEl.textContent = JSON.stringify(data, null, 2);
       // The widget doesn't request surplus, so fetch it here to show the full shape (GB only).
       if (data.source === "neso") {
-        fetch("/v2/intensity?surplus=true")
+        fetch("/v2/intensity?surplus=true&window=30")
           .then((res) => (res.ok ? res.json() : undefined))
           .then((full) => {
             if (!full) return;
             responseEl.textContent = JSON.stringify(full, null, 2);
-            const win = full.surplus?.derived?.suggested?.window;
+            const win = full.suggestedWindow;
             if (win) {
               const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
               windowEl.textContent =
@@ -168,7 +169,8 @@
 <tr><td><code>regionid</code></td><td>query</td><td>no</td><td><code>integer</code></td><td></td></tr>
 <tr><td><code>horizon</code></td><td>query</td><td>no</td><td><code>latest | 24h | 48h</code></td><td>latest</td></tr>
 <tr><td><code>source</code></td><td>query</td><td>no</td><td><code>auto | electricitymaps | neso</code></td><td>auto</td></tr>
-<tr><td><code>surplus</code></td><td>query</td><td>no</td><td><code>string</code></td><td>false</td></tr></tbody>
+<tr><td><code>surplus</code></td><td>query</td><td>no</td><td><code>string</code></td><td>false</td></tr>
+<tr><td><code>window</code></td><td>query</td><td>no</td><td><code>integer</code></td><td></td></tr></tbody>
 </table>
   <h4>Responses</h4>
   <h4><code>200</code> - Normalized grid carbon intensity for the requested location</h4>
@@ -240,6 +242,12 @@
         }
       }
     }
+  }
+  suggestedWindow?: {
+    from: string
+    to: string
+    averageIntensity: number
+    unit: "gCO2eq/kWh"
   }
   attribution: {
     source: "neso" | "neso-data-portal" | "electricitymaps" | "co2js" | "bmrs"
@@ -422,6 +430,14 @@
   windPercentageOfCapacity?: number
 }</pre></td><td>The day with `dayRank` 1.</td></tr>
 <tr><td><code>surplus.derived.suggested.day.surplus</code></td><td><pre>number</pre></td><td>MW.</td></tr>
+<tr><td><code>suggestedWindow</code></td><td><pre>{
+  from: string
+  to: string
+  averageIntensity: number
+  unit: "gCO2eq/kWh"
+}</pre></td><td>Lowest average intensity window in the next 48 hours that fits the job length from `window`. Earliest wins a tie. GB only.</td></tr>
+<tr><td><code>suggestedWindow.from</code></td><td><pre>string</pre></td><td>ISO 8601 UTC. May be the start of the current period.</td></tr>
+<tr><td><code>suggestedWindow.to</code></td><td><pre>string</pre></td><td>ISO 8601 UTC.</td></tr>
 <tr><td><code>attribution</code></td><td><pre>{
   source: "neso" | "neso-data-portal" | "electricitymaps" | "co2js" | "bmrs"
   text: string

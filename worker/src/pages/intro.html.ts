@@ -7,7 +7,8 @@ export const introHtml = `<h1>grid-aware</h1>
 </p>
 <p>
   Add <code>surplus=true</code> to GB requests for NESO's surplus forecast from
-  <a href="https://bmrs.elexon.co.uk/surplus-forecast-and-margin">Elexon BMRS</a> and a suggested time to run compute.
+  <a href="https://bmrs.elexon.co.uk/surplus-forecast-and-margin">Elexon BMRS</a>, or <code>window=90</code>
+  for the best time in the next 48 hours to run a 90 minute job.
 </p>
 <p>
   Read about the scope and caveats on the <a href="https://jackcarey.co.uk/projects/grid-aware/">project page</a> and <a href="https://jackcarey.co.uk/contact/?subject=grid-aware">get in touch</a> with questions or feedback.
@@ -53,12 +54,12 @@ export const introHtml = `<h1>grid-aware</h1>
       responseEl.textContent = JSON.stringify(data, null, 2);
       // The widget doesn't request surplus, so fetch it here to show the full shape (GB only).
       if (data.source === "neso") {
-        fetch("/v2/intensity?surplus=true")
+        fetch("/v2/intensity?surplus=true&window=30")
           .then((res) => (res.ok ? res.json() : undefined))
           .then((full) => {
             if (!full) return;
             responseEl.textContent = JSON.stringify(full, null, 2);
-            const win = full.surplus?.derived?.suggested?.window;
+            const win = full.suggestedWindow;
             if (win) {
               const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
               windowEl.textContent =

@@ -1025,6 +1025,34 @@ describe("app: /v2/intensity surplus", () => {
     });
   });
 
+  it("returns a suggested window on its own, without fetching day data", async () => {
+    const fetchMock = routedFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const app = createApp(buildDeps());
+    const res = await app.request("/v2/intensity?regionid=13&window=90", {
+      headers: { Origin: ALLOWED_ORIGIN },
+    });
+    const body = (await res.json()) as Body & { suggestedWindow?: unknown };
+    expect(body.suggestedWindow).toEqual({
+      from: "2026-01-01T00:30Z",
+      to: "2026-01-01T02:00Z",
+      averageIntensity: 43,
+      unit: "gCO2eq/kWh",
+    });
+    expect(body.surplus).toBeUndefined();
+    expect(fetchMock.mock.calls.filter(([url]) => isBmrsUrl(url))).toHaveLength(0);
+  });
+
+  it("rejects a window that isn't a job length up to 48 hours", async () => {
+    const app = createApp(buildDeps());
+    for (const value of ["0", "2881", "true"]) {
+      const res = await app.request(`/v2/intensity?regionid=13&window=${value}`, {
+        headers: { Origin: ALLOWED_ORIGIN },
+      });
+      expect(res.status, value).toBe(400);
+    }
+  });
+
   it("shares one cached BMRS fetch across GB requests", async () => {
     const fetchMock = routedFetch();
     vi.stubGlobal("fetch", fetchMock);

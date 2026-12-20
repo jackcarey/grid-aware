@@ -45,6 +45,15 @@ const AttributionListSchema = z.array(AttributionSchema).openapi({
     "Credits for each source used in this response. Keep them with the data if you display or redistribute it.",
 });
 
+const SuggestedWindowSchema = z.object({
+  from: z.string().openapi({
+    description: "ISO 8601 UTC. May be the start of the current period.",
+  }),
+  to: z.string().openapi({ description: "ISO 8601 UTC." }),
+  averageIntensity: z.number().openapi({ example: 42 }),
+  unit: z.literal("gCO2eq/kWh"),
+});
+
 export const SurplusSchema = z
   .object({
     bmrs: z
@@ -108,16 +117,7 @@ export const SurplusSchema = z
           }),
         suggested: z
           .object({
-            window: z
-              .object({
-                from: z.string().openapi({
-                  description: "ISO 8601 UTC. May be the start of the current period.",
-                }),
-                to: z.string().openapi({ description: "ISO 8601 UTC." }),
-                averageIntensity: z.number().openapi({ example: 42 }),
-                unit: z.literal("gCO2eq/kWh"),
-              })
-              .optional()
+            window: SuggestedWindowSchema.optional()
               .openapi({
                 description:
                   "Lowest average intensity window in the next 48 hours that fits the job length from `surplus`. Earliest wins a tie.",
@@ -214,6 +214,10 @@ export const GridIntensityResponseSchema = z
           "Near-future periods covering the requested horizon window (NESO: 30-minute periods; Electricity Maps: hourly), including the period already summarized above. Present only when `horizon` is \"24h\" or \"48h\", and never for CO2.js fallbacks.",
       }),
     surplus: SurplusSchema.optional(),
+    suggestedWindow: SuggestedWindowSchema.optional().openapi({
+      description:
+        "Lowest average intensity window in the next 48 hours that fits the job length from `window`. Earliest wins a tie. GB only.",
+    }),
     attribution: AttributionListSchema,
     fallback: z
       .object({
@@ -231,6 +235,7 @@ export const GridIntensityResponseSchema = z
 export const GridIntensityResponseV1Schema = GridIntensityResponseSchema.omit({
   attribution: true,
   surplus: true,
+  suggestedWindow: true,
 }).openapi("GridIntensityResponseV1");
 
 const ZoneMapSchema = z.record(
